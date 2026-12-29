@@ -1,0 +1,645 @@
+// art.js — EMBERICE rendering. One light source rules the frame: the ember
+// core burning under the ice at the centre of the house, upper-right.
+// Every rim, shadow and glow agrees with it; the aurora is only a whisper
+// of second light. Nothing is a flat fill — surfaces go through the
+// painterly kit (fillShape / wash / stroke / rim / glow) and static layers
+// are pre-rendered once per rink, then parallaxed per frame.
+'use strict';
+
+const EmberArt = (() => {
+  const W = 1280, H = 480;
+  const P = Painterly.makePainter({ w: W, h: H, seed: 20261229 });
+  const { mix, shade, css, jitter } = Painterly;
+  const S = CurlPhysics.SHEET;
+
+  // ---- projection: world sheet -> screen -------------------------------
+  // The sheet runs diagonally, hack lower-left, house upper-right, with
+  // perspective foreshortening: a stone near the hack is a foreground hero,
+  // stones in the house are smaller. This is the cover composition and the
+  // play view at once — no camera cut between attract mode and gameplay.
+  function proj(x, y) {
+    const sx = 18 + 11.9 * x - 0.017 * x * x;
+    const cy = 398 - 2.42 * x + 0.0042 * x * x;
+    const halfW = 122 - 0.58 * x;
+    return { x: sx, y: cy + (y / S.halfWidth) * halfW, halfW, cy };
+  }
+  function stoneR(x) { return Math.max(16, 58 - 0.46 * x); }
+  const TEE = proj(S.teeX, 0);
+  const RING_RX = [158, 108, 60, 35];
+  const RING_RY = [88, 60, 34, 20];
+
+  function ellipsePath(ctx, cx, cy, rx, ry) {
+    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  }
+  function lanePath(ctx, grow = 1.3) {
+    ctx.beginPath();
+    const pts = [];
+    for (let x = -6; x <= 104; x += 4) pts.push(proj(x, -S.halfWidth * grow));
+    for (let x = 104; x >= -6; x -= 4) pts.push(proj(x, S.halfWidth * grow));
+    pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+    ctx.closePath();
+  }
+
+  // ---- static layers ----------------------------------------------------
+  function skyLayer(rink) {
+    return P.prerender((ctx, p) => {
+      p.wash(ctx, { stops: [[0, rink.sky[0]], [0.55, rink.sky[1]], [1, rink.sky[2]]],
+        blotch: 30, angle: 0.03 });
+      const r = p.newRng(41);
+      for (let i = 0; i < 190; i++) { // stars, denser up top
+        const x = r() * W, y = Math.pow(r(), 1.7) * 210;
+        ctx.globalAlpha = 0.25 + r() * 0.75;
+        ctx.fillStyle = '#eaf4ff';
+        ctx.beginPath(); ctx.arc(x, y, r() * 1.5 + 0.4, 0, 7); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      // moon, upper-left, cold counterpoint to the warm ember
+      p.glow(ctx, 150, 62, 90, [200, 224, 255], 0.35);
+      ctx.beginPath(); ctx.arc(150, 62, 21, 0, 7);
+      ctx.fillStyle = css([226, 238, 252]); ctx.fill();
+      ctx.beginPath(); ctx.arc(141, 56, 18, 0, 7);
+      ctx.fillStyle = css(rink.sky[1], 0.55); ctx.fill();
+    });
+  }
+
+  function auroraRibbons(ctx, rink, t, par) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (let band = 0; band < 3; band++) {
+      const col = band === 1 ? rink.aurora2 : rink.aurora;
+      for (let i = 0; i < 46; i++) {
+        const x = i * 29 - 20 + par;
+        const wave = Math.sin(i * 0.32 + t * 0.55 + band * 1.7) * 16
+                   + Math.sin(i * 0.11 - t * 0.3) * 22;
+        const y = 56 + band * 28 + wave;
+        const len = 52 + Math.sin(i * 0.5 + t * 0.8 + band) * 18;
+        P.stroke(ctx, { x, y, angle: Math.PI / 2 + Math.sin(i * 0.3 + t * 0.4) * 0.22,
+          len, width: 13 - band * 2.5, color: col,
+          alpha: 0.25 + 0.08 * Math.sin(t * 0.9 + i * 0.4), bristles: 0,
+          rng: P.newRng(900 + band * 100 + i) });
+      }
+    }
+    ctx.restore();
+  }
+
+  function pine(ctx, x, y, h, col, rimCol, r) {
+    ctx.strokeStyle = css(shade(col, 0.6)); ctx.lineWidth = Math.max(2, h * 0.05);
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - h * 0.22); ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      const wdt = h * (0.42 - i * 0.085), yy = y - h * (0.16 + i * 0.2);
+      P.fillShape(ctx, c => { c.beginPath(); c.moveTo(x - wdt / 2, yy);
+          c.lineTo(x, yy - h * 0.34); c.lineTo(x + wdt / 2, yy); c.closePath(); },
+        { bbox: [x - wdt / 2, yy - h * 0.34, wdt, h * 0.34], base: col,
+          light: mix(col, [190, 226, 240], 0.35), dark: shade(col, 0.55),
+          angle: 0.5, spacing: 5, strokeLen: 26, alpha: 0.6, rng: r });
+    }
+    P.stroke(ctx, { x: x + h * 0.04, y: y - h * 0.92, angle: 1.1, len: h * 0.3,
+      width: 2.4, color: rimCol, alpha: 0.5, bristles: 0, rng: r });
+  }
+
+  function midLayer(rink) {
+    return P.prerender((ctx, p) => {
+      const r = p.newRng(77);
+      // far mountains, fog-honest; near ridge darker. Both sit behind the
+      // lane's top edge so the sheet reads as cut into a frozen lake.
+      p.silhouette(ctx, { baseY: 196, amp: 118, color: rink.mountainFar,
+        fogColor: rink.fog, fog: 0.42, rimColor: [255, 190, 130], rimAlpha: 0.35, seedOff: 3 });
+      p.silhouette(ctx, { baseY: 238, amp: 84, color: rink.mountainNear,
+        fogColor: rink.fog, fog: 0.16, rimColor: [255, 170, 110], rimAlpha: 0.4, seedOff: 8 });
+      // snow caps catching ember light on the near ridge
+      for (let i = 0; i < 26; i++) {
+        const x = r() * W, y = 150 + r() * 60;
+        p.stroke(ctx, { x, y, angle: -0.25 + r() * 0.4, len: 26 + r() * 44,
+          width: 4 + r() * 5, color: [240, 244, 252], alpha: 0.5, bristles: 1, rng: r });
+      }
+      // pine shore: dense right, thinning left where the lane takes over
+      for (let i = 0; i < 64; i++) {
+        const x = 330 + Math.pow(r(), 0.8) * 960;
+        const y = 196 + r() * 52 + (x > 1020 ? r() * 90 : 0);
+        pine(ctx, x, y, 34 + r() * 58, rink.trees, rink.ember, r);
+      }
+      for (let i = 0; i < 10; i++) pine(ctx, 8 + r() * 300, 214 + r() * 26, 26 + r() * 34, rink.trees, rink.ember, r);
+    });
+  }
+
+  function crack(ctx, x, y, angle, len, col, alpha, r, depth = 0) {
+    let cx = x, cy = y, a = angle;
+    const segs = 5 + Math.floor(r() * 4);
+    ctx.save();
+    ctx.strokeStyle = css(col, alpha); ctx.lineWidth = depth ? 1.1 : 1.9;
+    ctx.beginPath(); ctx.moveTo(cx, cy);
+    for (let i = 0; i < segs; i++) {
+      a += (r() - 0.5) * 0.85;
+      cx += Math.cos(a) * len / segs; cy += Math.sin(a) * len / segs * 0.62;
+      ctx.lineTo(cx, cy);
+      if (depth < 2 && r() < 0.4) crack(ctx, cx, cy, a + (r() < 0.5 ? 0.8 : -0.8), len * 0.42, col, alpha * 0.75, r, depth + 1);
+    }
+    ctx.stroke(); ctx.restore();
+  }
+
+  function laneLayer(rink) {
+    return P.prerender((ctx, p) => {
+      const r = p.newRng(123);
+      // surrounding lake ice (darker, rougher) under everything
+      p.wash(ctx, { y: 150, h: H - 150, stops: [[0, rink.iceDark], [0.5, rink.iceMid], [1, shade(rink.iceDark, 0.72)]],
+        blotch: 34, angle: -0.04, rng: r });
+      for (let i = 0; i < 46; i++) { // wind-scoured streaks on the lake
+        const x = r() * W, y = 190 + r() * 270;
+        p.stroke(ctx, { x, y, angle: -0.16 + r() * 0.2, len: 70 + r() * 190,
+          width: 3 + r() * 7, color: jitter(r, rink.iceLight, 0.08),
+          alpha: 0.13 + r() * 0.16, bristles: 1, rng: r });
+      }
+      // the sheet itself: pale pebbled lane, brush direction along play
+      p.fillShape(ctx, c => lanePath(c, 1.3),
+        { bbox: [0, 96, 1080, 384], base: rink.lane, light: mix(rink.lane, [255,255,255], 0.3),
+          dark: mix(rink.lane, rink.iceDark, 0.55), angle: -0.17, spacing: 8,
+          strokeLen: 120, alpha: 0.5, edge: shade(rink.iceDark, 0.8), edgeWidth: 3, rng: r });
+      // pebble speckle inside the lane
+      ctx.save(); lanePath(ctx, 1.28); ctx.clip();
+      for (let i = 0; i < 1500; i++) {
+        const wx = -4 + r() * 108, wy = (r() * 2 - 1) * 9.4;
+        const s = proj(wx, wy);
+        ctx.globalAlpha = 0.10 + r() * 0.22;
+        ctx.fillStyle = r() < 0.5 ? '#ffffff' : css(rink.iceDark);
+        ctx.beginPath(); ctx.ellipse(s.x, s.y, 1.6 + r() * 2.6, 1 + r() * 1.4, -0.17, 0, 7); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      // sheet markings: centre line, hog line, tee line, back line, hack
+      const line = (x, col, wdt, alpha, dash) => {
+        const a = proj(x, -9.6), b = proj(x, 9.6);
+        ctx.save(); ctx.strokeStyle = css(col, alpha); ctx.lineWidth = wdt;
+        if (dash) ctx.setLineDash(dash);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore();
+      };
+      const c0 = proj(-2, 0), c1 = proj(101, 0);
+      ctx.save(); ctx.strokeStyle = css(rink.iceDark, 0.35); ctx.lineWidth = 2;
+      ctx.setLineDash([14, 10]); ctx.beginPath(); ctx.moveTo(c0.x, c0.y); ctx.lineTo(c1.x, c1.y); ctx.stroke(); ctx.restore();
+      line(S.hogX, rink.ringA, 7, 0.75);
+      line(S.teeX, rink.iceDark, 3, 0.5);
+      line(S.backX, rink.ringC, 5, 0.65);
+      line(S.teeX - S.houseR, rink.iceDark, 2, 0.3, [6, 8]);
+      // hack: two footholds at the delivery end
+      for (const dy of [-1.1, 1.1]) {
+        const hp = proj(S.hackX - 1.6, dy);
+        p.fillShape(ctx, c => ellipsePath(c, hp.x, hp.y, 12, 5.5),
+          { bbox: [hp.x - 17, hp.y - 8, 34, 16], base: [70, 84, 108],
+            light: [150, 170, 200], dark: [34, 44, 64], angle: -0.17,
+            spacing: 5, strokeLen: 30, alpha: 0.65, rng: r });
+      }
+      ctx.restore();
+      for (let i = 0; i < 22; i++) { // raking shadows across the sheet
+        const sx = 60 + r() * 980, sy = 150 + r() * 240;
+        p.stroke(ctx, { x: sx, y: sy, angle: 0.62 + r() * 0.2, len: 90 + r() * 150,
+          width: 7 + r() * 13, color: shade(rink.iceDark, 0.8), alpha: 0.10 + r() * 0.1, bristles: 1, rng: r });
+      }
+      // house rings, painted under cracked ice, ember at the heart
+      const ringCols = [rink.ringA, rink.ringB, rink.ringC];
+      for (let i = 0; i < 3; i++) {
+        p.fillShape(ctx, c => ellipsePath(c, TEE.x, TEE.y, RING_RX[i], RING_RY[i]),
+          { bbox: [TEE.x - RING_RX[i], TEE.y - RING_RY[i], RING_RX[i] * 2, RING_RY[i] * 2],
+            base: ringCols[i], light: mix(ringCols[i], [255, 255, 255], 0.4),
+            dark: shade(ringCols[i], 0.6), angle: -0.1, spacing: 7,
+            strokeLen: 90, alpha: 0.62, rng: r });
+        ctx.save(); ellipsePath(ctx, TEE.x, TEE.y, RING_RX[i], RING_RY[i]);
+        ctx.strokeStyle = css(shade(ringCols[i], 0.55), 0.8); ctx.lineWidth = 2.6; ctx.stroke(); ctx.restore();
+      }
+      // ice sheen over the rings so they sit UNDER the surface
+      ctx.save(); ellipsePath(ctx, TEE.x, TEE.y, RING_RX[0], RING_RY[0]); ctx.clip();
+      for (let i = 0; i < 90; i++) {
+        const x = TEE.x - RING_RX[0] + r() * RING_RX[0] * 2;
+        const y = TEE.y - RING_RY[0] + r() * RING_RY[0] * 2;
+        p.stroke(ctx, { x, y, angle: -0.14 + r() * 0.12, len: 40 + r() * 90,
+          width: 4 + r() * 8, color: [235, 248, 255], alpha: 0.10 + r() * 0.13, bristles: 1, rng: r });
+      }
+      ctx.restore();
+      // ember core: cracked-open heart of the house
+      p.glow(ctx, TEE.x, TEE.y, 150, rink.ember, 0.5);
+      const core = ctx.createRadialGradient(TEE.x, TEE.y, 2, TEE.x, TEE.y, RING_RX[3] * 1.5);
+      core.addColorStop(0, '#fff3c4'); core.addColorStop(0.35, css([255, 170, 40]));
+      core.addColorStop(0.75, css(rink.ember)); core.addColorStop(1, css(shade(rink.ember, 0.45), 0));
+      ctx.save(); ctx.fillStyle = core;
+      ctx.beginPath(); ctx.ellipse(TEE.x, TEE.y, RING_RX[3] * 1.12, RING_RY[3] * 1.3, 0, 0, 7); ctx.fill(); ctx.restore();
+      for (let i = 0; i < 13; i++) { // glowing cracks radiating from the core
+        const a = (i / 13) * Math.PI * 2 + r() * 0.4;
+        crack(ctx, TEE.x + Math.cos(a) * 16, TEE.y + Math.sin(a) * 9, a,
+          66 + r() * 120, [255, 150, 50], 0.65, r);
+        crack(ctx, TEE.x + Math.cos(a) * 12, TEE.y + Math.sin(a) * 7, a + 0.2,
+          40 + r() * 70, [255, 230, 180], 0.8, r);
+      }
+      for (let i = 0; i < 17; i++) { // cold cracks elsewhere on the sheet
+        const s = proj(6 + r() * 88, (r() * 2 - 1) * 8.4);
+        crack(ctx, s.x, s.y, r() * Math.PI * 2, 30 + r() * 76, [240, 250, 255], 0.4, r);
+      }
+      // lantern posts along the far edge: warm beads leading the eye home
+      for (let x = 14; x <= 96; x += 13.5) {
+        const base = proj(x, -10.6), topY = base.y - 24 - (58 - stoneR(x)) * 0.22;
+        ctx.save(); ctx.strokeStyle = css([30, 36, 52], 0.9); ctx.lineWidth = 3.4;
+        ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(base.x, topY); ctx.stroke(); ctx.restore();
+        p.glow(ctx, base.x, topY - 4, 30, rink.ember, 0.5);
+        ctx.beginPath(); ctx.arc(base.x, topY - 4, 5.2, 0, 7);
+        ctx.fillStyle = '#ffd98a'; ctx.fill();
+        ctx.beginPath(); ctx.arc(base.x, topY - 4, 2.6, 0, 7);
+        ctx.fillStyle = '#fff6da'; ctx.fill();
+      }
+      // foreground shore rocks framing the bottom corners (near-black)
+      for (const [fx, flip] of [[-30, 1], [1150, -1]]) {
+        p.fillShape(ctx, c => { c.beginPath(); c.moveTo(fx, H);
+            c.lineTo(fx + flip * 60, 392); c.lineTo(fx + flip * 150, 424);
+            c.lineTo(fx + flip * 210, H); c.closePath(); },
+          { bbox: [Math.min(fx, fx + flip * 210), 400, 220, 80], base: [22, 30, 48],
+            light: [70, 92, 128], dark: [8, 12, 24], angle: 0.4, spacing: 8,
+            strokeLen: 70, alpha: 0.6, rng: r });
+      }
+    });
+  }
+
+  const layerCache = {};
+  function layers(rink) {
+    if (!layerCache[rink.key]) {
+      layerCache[rink.key] = { sky: skyLayer(rink), mid: midLayer(rink), lane: laneLayer(rink) };
+    }
+    return layerCache[rink.key];
+  }
+
+  // ---- dynamic pieces ---------------------------------------------------
+  function drawStone(ctx, s, rink, t, opts = {}) {
+    const p = proj(s.x, s.y);
+    const r = (opts.r || stoneR(s.x)) * (1 + (s.squash || 0) * 0.13);
+    const team = EmberData.TEAMS[s.team] || EmberData.TEAMS.ember;
+    // shadow falls away from the ember (lower-left), longer when far
+    ctx.save();
+    ctx.globalAlpha = 0.34; ctx.fillStyle = '#0a1830';
+    ctx.beginPath(); ctx.ellipse(p.x - r * 0.34, p.y + r * 0.52, r * 1.02, r * 0.34, -0.12, 0, 7); ctx.fill();
+    ctx.restore();
+    // granite body with a polished running band
+    const g = ctx.createRadialGradient(p.x - r * 0.35, p.y - r * 0.5, r * 0.15, p.x, p.y, r * 1.25);
+    g.addColorStop(0, '#aebfd2'); g.addColorStop(0.45, '#6d8099');
+    g.addColorStop(0.8, '#3d4e66'); g.addColorStop(1, '#232f44');
+    ctx.save();
+    ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * 0.8, 0, 0, 7);
+    ctx.fillStyle = g; ctx.fill();
+    ctx.clip();
+    const rr = P.newRng(5000 + s.id * 37);
+    for (let i = 0; i < 26; i++) { // granite speckle + brush arcs
+      const a = rr() * Math.PI * 2, d = Math.sqrt(rr()) * r * 0.92;
+      ctx.globalAlpha = 0.16 + rr() * 0.3;
+      ctx.fillStyle = rr() < 0.5 ? '#e8f2fc' : '#141f31';
+      ctx.beginPath(); ctx.ellipse(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d * 0.8,
+        1.5 + rr() * r * 0.09, 1 + rr() * r * 0.05, a, 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    for (let i = 0; i < 7; i++) {
+      P.stroke(ctx, { x: p.x - r * 0.8 + rr() * r * 0.5, y: p.y - r * 0.55 + i * r * 0.17,
+        angle: -0.1 + rr() * 0.16, len: r * (0.9 + rr() * 0.7), width: r * 0.1,
+        color: jitter(rr, [150, 172, 198], 0.12), alpha: 0.22, bristles: 1, rng: rr });
+    }
+    // warm rim where the ember light catches the upper-right shoulder
+    ctx.beginPath(); ctx.ellipse(p.x, p.y, r * 0.97, r * 0.77, 0, -1.25, 0.35);
+    ctx.strokeStyle = css(rink.ember, 0.85); ctx.lineWidth = Math.max(2, r * 0.07); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(p.x, p.y, r * 0.99, r * 0.79, 0, 0, 7);
+    ctx.strokeStyle = 'rgba(10,18,34,0.65)'; ctx.lineWidth = Math.max(1.6, r * 0.045); ctx.stroke();
+    ctx.restore();
+    // team-colour top disc: team identity must read at 320px
+    ctx.save();
+    ctx.beginPath(); ctx.ellipse(p.x, p.y - r * 0.16, r * 0.58, r * 0.42, 0, 0, 7);
+    const dg = ctx.createRadialGradient(p.x - r * 0.2, p.y - r * 0.34, r * 0.08, p.x, p.y - r * 0.16, r * 0.62);
+    dg.addColorStop(0, css(mix(team.handle, [255, 255, 255], 0.5)));
+    dg.addColorStop(0.6, css(team.handle));
+    dg.addColorStop(1, css(team.handleDark));
+    ctx.fillStyle = dg; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,246,220,0.55)'; ctx.lineWidth = Math.max(1.2, r * 0.035); ctx.stroke();
+    ctx.restore();
+    // handle: two posts and a grip, rotating with the stone's spin
+    const ha = s.angle || 0;
+    const hx = Math.cos(ha), hy = Math.sin(ha) * 0.8;
+    const gripY = p.y - r * 0.34;
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const sgn of [-1, 1]) {
+      ctx.strokeStyle = css(team.handleDark); ctx.lineWidth = Math.max(3, r * 0.13);
+      ctx.beginPath();
+      ctx.moveTo(p.x + hx * r * 0.42 * sgn, p.y - r * 0.18 + hy * r * 0.42 * sgn);
+      ctx.lineTo(p.x + hx * r * 0.4 * sgn, gripY + hy * r * 0.4 * sgn);
+      ctx.stroke();
+    }
+    const hg = ctx.createLinearGradient(p.x - hx * r * 0.5, gripY - hy * r * 0.5, p.x + hx * r * 0.5, gripY + hy * r * 0.5);
+    hg.addColorStop(0, css(shade(team.handle, 0.7)));
+    hg.addColorStop(0.5, css(team.handle));
+    hg.addColorStop(1, css(mix(team.handle, [255, 255, 255], 0.45)));
+    ctx.strokeStyle = hg; ctx.lineWidth = Math.max(6, r * 0.27);
+    ctx.beginPath();
+    ctx.moveTo(p.x - hx * r * 0.46, gripY - hy * r * 0.46);
+    ctx.lineTo(p.x + hx * r * 0.46, gripY + hy * r * 0.46);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,246,220,0.75)'; ctx.lineWidth = Math.max(1.4, r * 0.05);
+    ctx.beginPath();
+    ctx.moveTo(p.x - hx * r * 0.4, gripY - hy * r * 0.4 - r * 0.07);
+    ctx.lineTo(p.x + hx * r * 0.4, gripY + hy * r * 0.4 - r * 0.07);
+    ctx.stroke();
+    ctx.restore();
+    if (s.flash > 0.02) { // hit-flash
+      ctx.save(); ctx.globalAlpha = s.flash * 0.55; ctx.fillStyle = '#fff6da';
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, r * 1.04, r * 0.84, 0, 0, 7); ctx.fill(); ctx.restore();
+    }
+    if (opts.counted) { // scoring stone: pulsing gold ring + tick
+      const pulse = 1 + Math.sin(t * 4.5) * 0.05;
+      ctx.save(); ctx.strokeStyle = 'rgba(255,205,64,0.98)'; ctx.lineWidth = 4.6;
+      ctx.setLineDash([9, 6]); ctx.lineDashOffset = -t * 26;
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, r * 1.3 * pulse, r * 1.05 * pulse, 0, 0, 7); ctx.stroke();
+      ctx.restore();
+    }
+    return p;
+  }
+
+  // A sweeper: leaning coat, breathing bob, scarf streaming, broom working
+  // the ice ahead of the stone. `phase` drives the sweep stroke; `sweep`
+  // 0..1 is how hard they are working right now.
+  function drawSweeper(ctx, wx, wy, teamKey, t, phase, sweep, rink) {
+    const p = proj(wx, wy);
+    const team = EmberData.TEAMS[teamKey];
+    const h = 52 + stoneR(wx) * 1.55; // figure height in px
+    const bob = Math.sin(t * 2.1 + phase) * h * 0.012 * (1 + sweep);
+    const lean = 0.16 + sweep * 0.14;
+    const hipX = p.x, hipY = p.y - h * 0.46 + bob;
+    const shX = hipX + Math.sin(lean) * h * 0.34, shY = hipY - Math.cos(lean) * h * 0.34;
+    const headX = shX + h * 0.05, headY = shY - h * 0.13;
+    const r = P.newRng(3100 + Math.floor(phase * 100));
+    ctx.save();
+    ctx.globalAlpha = 0.32; ctx.fillStyle = '#0a1830';
+    ctx.beginPath(); ctx.ellipse(p.x - h * 0.1, p.y + 3, h * 0.34, h * 0.075, -0.1, 0, 7); ctx.fill();
+    ctx.restore();
+    // legs, stepping in place as they shuffle alongside
+    ctx.save(); ctx.lineCap = 'round';
+    for (const sgn of [-1, 1]) {
+      const step = Math.sin(t * (3 + sweep * 5) + phase + (sgn > 0 ? Math.PI : 0)) * h * 0.09;
+      const footX = p.x + step + sgn * h * 0.05, footY = p.y - Math.max(0, Math.cos(t * 6 + phase + sgn)) * h * 0.02;
+      ctx.strokeStyle = css(shade(team.coatDark, 0.75)); ctx.lineWidth = h * 0.085;
+      ctx.beginPath(); ctx.moveTo(hipX, hipY);
+      ctx.lineTo((hipX + footX) / 2 + h * 0.06, (hipY + footY) / 2); ctx.lineTo(footX, footY); ctx.stroke();
+      ctx.strokeStyle = '#1c2436'; ctx.lineWidth = h * 0.06;
+      ctx.beginPath(); ctx.moveTo(footX - h * 0.03, footY); ctx.lineTo(footX + h * 0.11, footY); ctx.stroke();
+    }
+    ctx.restore();
+    // coat: painterly trapezoid with fur hem and belt
+    const coatPath = c => { c.beginPath();
+      c.moveTo(shX - h * 0.15, shY); c.lineTo(shX + h * 0.16, shY + h * 0.02);
+      c.lineTo(hipX + h * 0.2, hipY + h * 0.13); c.lineTo(hipX - h * 0.21, hipY + h * 0.12);
+      c.closePath(); };
+    P.fillShape(ctx, coatPath,
+      { bbox: [hipX - h * 0.24, shY - 4, h * 0.48, h * 0.55], base: team.coat,
+        light: mix(team.coat, [255, 224, 180], 0.38), dark: shade(team.coatDark, 0.62),
+        angle: 1.25, spacing: Math.max(4, h * 0.055), strokeLen: h * 0.34,
+        alpha: 0.55, rng: r });
+    ctx.save();
+    ctx.strokeStyle = css([246, 238, 224], 0.9); ctx.lineWidth = h * 0.045; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(hipX - h * 0.2, hipY + h * 0.12); ctx.lineTo(hipX + h * 0.19, hipY + h * 0.13); ctx.stroke();
+    ctx.strokeStyle = css(shade(team.coatDark, 0.7)); ctx.lineWidth = h * 0.05;
+    ctx.beginPath(); ctx.moveTo(hipX - h * 0.16, hipY - h * 0.02); ctx.lineTo(hipX + h * 0.17, hipY - h * 0.01); ctx.stroke();
+    ctx.restore();
+    // scarf streaming behind, animated
+    ctx.save(); ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const sway = Math.sin(t * 5.2 + phase + i * 1.3) * h * 0.05;
+      ctx.strokeStyle = css(mix(team.scarf, team.coat, i * 0.25), 0.92);
+      ctx.lineWidth = h * (0.07 - i * 0.014);
+      ctx.beginPath(); ctx.moveTo(shX - h * 0.06, shY + h * 0.03);
+      ctx.quadraticCurveTo(shX - h * 0.3, shY + h * 0.02 + sway,
+        shX - h * (0.46 + i * 0.05), shY + h * 0.1 + sway * 1.8 + i * h * 0.035);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // broom: handle from hands to ice ahead, head scrubbing side to side
+    const scrub = Math.sin(t * (7 + sweep * 9) + phase * 2) * h * (0.05 + sweep * 0.13);
+    const brushX = p.x + h * 0.52, brushY = p.y + scrub * 0.4;
+    const gripTopX = shX + h * 0.1, gripTopY = shY + h * 0.16;
+    const gripLowX = shX + h * 0.3, gripLowY = shY + h * 0.34;
+    ctx.save(); ctx.lineCap = 'round';
+    ctx.strokeStyle = '#7a5230'; ctx.lineWidth = h * 0.04;
+    ctx.beginPath(); ctx.moveTo(gripTopX - h * 0.06, gripTopY - h * 0.08);
+    ctx.lineTo(brushX, brushY - h * 0.05); ctx.stroke();
+    // arms to the grips
+    ctx.strokeStyle = css(team.coatDark); ctx.lineWidth = h * 0.075;
+    ctx.beginPath(); ctx.moveTo(shX, shY + h * 0.04); ctx.lineTo(gripTopX, gripTopY); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(shX + h * 0.05, shY + h * 0.07); ctx.lineTo(gripLowX, gripLowY); ctx.stroke();
+    ctx.fillStyle = css(team.skin);
+    for (const [gx, gy] of [[gripTopX, gripTopY], [gripLowX, gripLowY]]) {
+      ctx.beginPath(); ctx.arc(gx, gy, h * 0.045, 0, 7); ctx.fill();
+    }
+    // brush head: wide pad with bristle streaks, glowing when melting
+    if (sweep > 0.25) P.glow(ctx, brushX, brushY, h * 0.42, rink.ember, 0.4 * sweep);
+    ctx.translate(brushX, brushY); ctx.rotate(-0.14 + scrub * 0.004);
+    const bw = h * 0.34, bh = h * 0.09;
+    const bg = ctx.createLinearGradient(-bw / 2, 0, bw / 2, 0);
+    bg.addColorStop(0, css(team.handleDark)); bg.addColorStop(0.5, css(team.handle));
+    bg.addColorStop(1, css(mix(team.handle, [255, 255, 255], 0.4)));
+    ctx.fillStyle = bg;
+    ctx.beginPath(); ctx.roundRect(-bw / 2, -bh, bw, bh, bh * 0.4); ctx.fill();
+    ctx.strokeStyle = css([240, 226, 196], 0.9); ctx.lineWidth = 1.6;
+    for (let i = 0; i < 11; i++) {
+      const bx = -bw / 2 + (i / 10) * bw;
+      ctx.beginPath(); ctx.moveTo(bx, 0); ctx.lineTo(bx + scrub * 0.12, bh * 0.75); ctx.stroke();
+    }
+    ctx.restore();
+    // head + hat with earflaps, face turned toward the house
+    ctx.save();
+    ctx.fillStyle = css(team.skin);
+    ctx.beginPath(); ctx.arc(headX, headY, h * 0.105, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(120,60,40,0.55)';
+    ctx.beginPath(); ctx.arc(headX + h * 0.055, headY + h * 0.03, h * 0.032, 0, 7); ctx.fill();
+    ctx.fillStyle = '#20242e';
+    ctx.beginPath(); ctx.arc(headX + h * 0.045, headY - h * 0.015, h * 0.016, 0, 7); ctx.fill();
+    const hatG = ctx.createLinearGradient(headX - h * 0.12, headY, headX + h * 0.12, headY);
+    hatG.addColorStop(0, css(team.coatDark)); hatG.addColorStop(1, css(mix(team.coat, [255, 220, 170], 0.4)));
+    ctx.fillStyle = hatG;
+    ctx.beginPath(); ctx.arc(headX, headY - h * 0.02, h * 0.12, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(headX - h * 0.135, headY - h * 0.045, h * 0.27, h * 0.05, h * 0.02); ctx.fill();
+    ctx.fillStyle = css([246, 238, 224]);
+    ctx.beginPath(); ctx.arc(headX - h * 0.01, headY - h * 0.145, h * 0.042, 0, 7); ctx.fill();
+    // warm rim on the house side of the figure
+    ctx.strokeStyle = css(rink.ember, 0.65); ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(shX + h * 0.15, shY); ctx.lineTo(hipX + h * 0.19, hipY + h * 0.12); ctx.stroke();
+    ctx.restore();
+    return { brushX, brushY, headX, headY, h };
+  }
+
+  // The melt trail: a glowing liquid road. Drawn as layered ribbons —
+  // wide soft heat, bright core, white-hot centre where freshest.
+  function drawMeltTrail(ctx, cells, rink, t) {
+    if (cells.length < 2) return;
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // pass 1: saturated molten underlay (normal composite so it stays
+    // orange on pale ice instead of washing out to white)
+    for (const [wMul, col, aMul, comp] of [
+      [0.95, [214, 74, 8], 0.5, 'source-over'],
+      [0.62, [255, 110, 16], 0.62, 'source-over'],
+      [0.34, [255, 176, 48], 0.8, 'screen'],
+      [0.16, [255, 242, 204], 0.9, 'screen'],
+    ]) {
+      ctx.globalCompositeOperation = comp;
+      for (let i = 1; i < cells.length; i++) {
+        const a = cells[i - 1], b = cells[i];
+        if (Math.hypot(b.x - a.x, b.y - a.y) > 3.2) continue;
+        const pa = proj(a.x, a.y), pb = proj(b.x, b.y);
+        const heat = Math.min(a.heat, b.heat);
+        if (heat < 0.03) continue;
+        const flicker = 0.9 + 0.1 * Math.sin(t * 9 + i * 0.7);
+        ctx.strokeStyle = css(col, aMul * heat * flicker);
+        ctx.lineWidth = Math.max(2, stoneR(b.x) * 0.64 * wMul) * (0.45 + heat * 0.65);
+        ctx.beginPath(); ctx.moveTo(pa.x, pa.y + stoneR(a.x) * 0.16);
+        ctx.lineTo(pb.x, pb.y + stoneR(b.x) * 0.16); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawAimPath(ctx, path, rink, t, valid) {
+    if (!path || path.length < 2) return;
+    ctx.save();
+    for (let i = 2; i < path.length; i += 2) {
+      const p = proj(path[i].x, path[i].y);
+      const u = i / path.length;
+      const pulse = 0.55 + 0.45 * Math.sin(t * 6 - i * 0.55);
+      ctx.globalAlpha = (0.25 + u * 0.65) * pulse;
+      ctx.fillStyle = valid ? '#ffd98a' : '#ff7a5c';
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, 3 + u * 5, 2 + u * 3, 0, 0, 7); ctx.fill();
+    }
+    const end = proj(path[path.length - 1].x, path[path.length - 1].y);
+    ctx.globalAlpha = 0.95; ctx.strokeStyle = valid ? '#ffd98a' : '#ff7a5c'; ctx.lineWidth = 2.6;
+    ctx.setLineDash([7, 6]); ctx.lineDashOffset = -t * 30;
+    ctx.beginPath(); ctx.ellipse(end.x, end.y, stoneR(path[path.length - 1].x) * 1.05,
+      stoneR(path[path.length - 1].x) * 0.84, 0, 0, 7); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawCrackBurst(ctx, bursts, rink) {
+    for (const b of bursts) {
+      const p = proj(b.x, b.y);
+      const r = P.newRng(b.seed);
+      const grow = Math.min(1, b.age * 3.2);
+      ctx.save(); ctx.globalAlpha = Math.max(0, 1 - b.age / 2.4);
+      for (let i = 0; i < 9; i++) {
+        crack(ctx, p.x, p.y, (i / 9) * Math.PI * 2 + r() * 0.5,
+          (34 + r() * 64) * grow * b.power, [255, 190, 110], 0.85, r);
+      }
+      ctx.restore();
+    }
+  }
+
+  // ---- particles & floating text ---------------------------------------
+  function makeParticles() { return { list: [] }; }
+  function spawn(ps, kind, x, y, n, opts = {}) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = (opts.speed || 60) * (0.3 + Math.random());
+      ps.list.push({
+        kind, x: x + (Math.random() - 0.5) * (opts.spread || 8),
+        y: y + (Math.random() - 0.5) * (opts.spread || 6),
+        vx: Math.cos(a) * sp + (opts.vx || 0), vy: Math.sin(a) * sp * 0.6 + (opts.vy || 0),
+        life: 0, max: (opts.life || 0.8) * (0.6 + Math.random() * 0.8),
+        size: (opts.size || 3) * (0.6 + Math.random() * 0.9),
+      });
+    }
+    if (ps.list.length > 700) ps.list.splice(0, ps.list.length - 700);
+  }
+  function stepParticles(ctx, ps, dt, rink) {
+    ps.list = ps.list.filter(p => (p.life += dt) < p.max);
+    for (const p of ps.list) {
+      const u = p.life / p.max;
+      if (p.kind === 'steam') { p.vy -= 26 * dt; p.vx *= 0.985; }
+      else if (p.kind === 'chip') { p.vy += 190 * dt; }
+      else if (p.kind === 'ember') { p.vy -= 34 * dt; p.vx += Math.sin(p.life * 7 + p.y) * 22 * dt; }
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      ctx.save();
+      if (p.kind === 'steam') {
+        ctx.globalAlpha = 0.30 * (1 - u);
+        ctx.fillStyle = '#eef7ff';
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (1 + u * 2.4), 0, 7); ctx.fill();
+      } else if (p.kind === 'ember') {
+        ctx.globalCompositeOperation = 'screen';
+        P.glow(ctx, p.x, p.y, p.size * 4, rink.ember, 0.5 * (1 - u));
+        ctx.globalAlpha = 1 - u; ctx.fillStyle = '#ffe9b0';
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size * 0.55, 0, 7); ctx.fill();
+      } else { // ice chips
+        ctx.globalAlpha = 1 - u * 0.7; ctx.fillStyle = '#dff2ff';
+        ctx.translate(p.x, p.y); ctx.rotate(p.life * 9 + p.size);
+        ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawFloaters(ctx, floaters, dt) {
+    for (const f of floaters) {
+      f.age += dt;
+      const u = f.age / f.max;
+      if (u >= 1) continue;
+      const pop = u < 0.16 ? 0.6 + (u / 0.16) * 0.55 : 1.15 - Math.min(0.15, (u - 0.16) * 0.4);
+      ctx.save();
+      ctx.translate(f.x, f.y - u * 44);
+      ctx.scale(pop, pop);
+      ctx.globalAlpha = u > 0.72 ? 1 - (u - 0.72) / 0.28 : 1;
+      ctx.font = `900 ${f.size || 30}px 'Arial Black', Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(16,10,26,0.85)';
+      ctx.strokeText(f.text, 0, 0);
+      ctx.fillStyle = f.color || '#ffd98a';
+      ctx.fillText(f.text, 0, 0);
+      ctx.restore();
+    }
+    return floaters.filter(f => f.age < f.max);
+  }
+
+  function drawSnow(ctx, t, n = 90) {
+    const r = P.newRng(2024);
+    ctx.save(); ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < n; i++) {
+      const x0 = r() * W, y0 = r() * H, sp = 14 + r() * 30, ph = r() * 6.28;
+      const x = (x0 + t * 9 + Math.sin(t * 0.9 + ph) * 14 + W) % W;
+      const y = (y0 + t * sp) % H;
+      ctx.globalAlpha = 0.14 + r() * 0.4;
+      ctx.beginPath(); ctx.arc(x, y, 0.9 + r() * 1.9, 0, 7); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // ---- HUD primitives ----------------------------------------------------
+  function panel(ctx, x, y, w, h, opts = {}) {
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, opts.radius ?? 9);
+    const g = ctx.createLinearGradient(x, y, x, y + h);
+    g.addColorStop(0, opts.top || 'rgba(14,20,38,0.88)');
+    g.addColorStop(1, opts.bottom || 'rgba(8,12,26,0.9)');
+    ctx.fillStyle = g; ctx.fill();
+    ctx.strokeStyle = opts.border || 'rgba(255,190,110,0.4)';
+    ctx.lineWidth = 1.4; ctx.stroke();
+    ctx.restore();
+  }
+  function text(ctx, str, x, y, size, color, opts = {}) {
+    ctx.save();
+    ctx.font = `${opts.weight || 800} ${size}px ${opts.font || "'Arial Black', Arial, sans-serif"}`;
+    ctx.textAlign = opts.align || 'left';
+    ctx.textBaseline = opts.baseline || 'alphabetic';
+    if (opts.shadow !== false) {
+      ctx.shadowColor = 'rgba(4,6,16,0.8)'; ctx.shadowBlur = 4; ctx.shadowOffsetY = 2;
+    }
+    ctx.fillStyle = color;
+    ctx.fillText(str, x, y);
+    ctx.restore();
+  }
+  function hammerIcon(ctx, x, y, s, color) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(-0.6);
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.roundRect(-s * 0.55, -s * 0.34, s * 1.1, s * 0.42, s * 0.1); ctx.fill();
+    ctx.fillStyle = '#a4713e';
+    ctx.beginPath(); ctx.roundRect(-s * 0.11, -s * 0.05, s * 0.22, s * 0.95, s * 0.08); ctx.fill();
+    ctx.restore();
+  }
+
+  return {
+    W, H, P, proj, stoneR, TEE, RING_RX, RING_RY, layers, auroraRibbons,
+    drawStone, drawSweeper, drawMeltTrail, drawAimPath, drawCrackBurst,
+    makeParticles, spawn, stepParticles, drawFloaters, drawSnow,
+    panel, text, hammerIcon, crack,
+  };
+})();
