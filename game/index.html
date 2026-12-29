@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EMBERICE — curling on a frozen lake over a magma heart</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: radial-gradient(120% 130% at 50% 0%, #16263f 0%, #070d1c 72%);
+    font-family: Arial, Helvetica, sans-serif;
+  }
+  #wrap {
+    position: fixed; inset: 0; display: flex;
+    align-items: center; justify-content: center;
+  }
+  canvas {
+    display: block; border-radius: 6px;
+    box-shadow: 0 26px 90px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 170, 80, 0.18);
+  }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game" width="1280" height="480"></canvas></div>
+<script src="src/painterly.js"></script>
+<script src="src/physics.js"></script>
+<script src="src/data.js"></script>
+<script src="src/art.js"></script>
+<script src="src/sound.js"></script>
+<script src="src/game.js"></script>
+</body>
+</html>
