@@ -351,15 +351,16 @@
       G.callSub = 'Sweep melts the road: +carry, −curl.';
       demoStone('ember', 79.2, -2.7, 0.9);
       demoStone('ember', 84.8, 3.4, 2.4);
-      demoStone('frost', 83.6, -3.4, 1.7);
+      demoStone('frost', 81.7, -1.0, 1.7); // rival ON the button
       demoStone('frost', 88.0, 1.9, 0.2);
-      demoStone('frost', 66.2, 3.6, 2.9); // guard
-      G.demoHero = demoStone('ember', 15, 0.6, 0.4);
+      demoStone('frost', 64.5, 1.7, 2.9); // guard blocking the lane
+      G.demoHero = demoStone('ember', 12.5, 1.1, 0.4);
       G.demoHero.vx = 6.2; G.demoHero.vy = -0.12; G.demoHero.spin = 0.65;
-      layTrailCurve([[13, 0.8], [30, 0.2], [48, -0.7], [66, -1.1], [79, -1.2]]);
+      layTrailCurve([[11, 1.3], [28, 0.4], [46, -0.6], [63, -0.9], [79, -1.1]]);
+      { const fp = A.proj(35, 0); G.floaters.push({ text: 'MELT THE ROAD!', x: fp.x, y: fp.y - 136, age: 0.1, max: 3.2, color: '#ffd24d', size: 34 }); }
       G.sweepers = [
-        { team: 'ember', phase: 0, x: 33, y: -2.7, sweep: 1 },
-        { team: 'ember', phase: 2.2, x: 37.5, y: 2.4, sweep: 1 },
+        { team: 'ember', phase: 0, x: 29, y: -2.9, sweep: 1 },
+        { team: 'ember', phase: 2.2, x: 33.5, y: 2.6, sweep: 1 },
       ];
       G.shot = 'draw'; G.power = 0.52; G.spin = 0.65; G.sweeping = true;
     } else if (scene === 'takeout') {
@@ -625,12 +626,12 @@
 
   function drawCallCard() {
     if (G.mode === 'menu') return;
-    A.panel(ctx, 14, 56, 236, 96);
+    A.panel(ctx, 12, 52, 198, 70);
     ctx.save(); ctx.fillStyle = '#ff7a1a';
-    ctx.beginPath(); ctx.roundRect(14, 56, 6, 96, 3); ctx.fill(); ctx.restore();
-    A.text(ctx, G.callTitle, 30, 78, 13.5, '#ffb03a');
-    wrapText(G.callBody, 30, 98, 206, 12.5, '#e8f2ff', 16);
-    A.text(ctx, G.callSub, 30, 142, 10.5, '#9fb8d8', { weight: 700 });
+    ctx.beginPath(); ctx.roundRect(12, 52, 5, 70, 3); ctx.fill(); ctx.restore();
+    A.text(ctx, G.callTitle, 26, 71, 12, '#ffb03a');
+    wrapText(G.callBody, 26, 88, 172, 11, '#e8f2ff', 14);
+    A.text(ctx, G.callSub, 26, 116, 9.5, '#9fb8d8', { weight: 700 });
   }
   function wrapText(str, x, y, maxW, size, color, lh) {
     ctx.save();
@@ -650,31 +651,31 @@
   }
 
   function drawScoreboard() {
-    const x = 1052, y = 56, w = 214;
-    A.panel(ctx, x, y, w, 118);
-    A.text(ctx, 'SCOREBOARD', x + 12, y + 20, 11, '#9fb8d8');
-    A.text(ctx, `HAMMER: ${D.TEAMS[G.hammer].name}`, x + w - 12, y + 20, 10.5,
+    const x = 1096, y = 52, w = 172;
+    A.panel(ctx, x, y, w, 88);
+    A.text(ctx, 'SCORE', x + 10, y + 17, 10, '#9fb8d8');
+    A.text(ctx, `HAMMER: ${D.TEAMS[G.hammer].name}`, x + w - 10, y + 17, 9.5,
       G.hammer === 'ember' ? '#ffb03a' : '#9fdcff', { align: 'right' });
-    const colW = (w - 52) / 8;
+    const colW = (w - 44) / 8;
     for (let e = 0; e < 8; e++) {
-      const cxp = x + 44 + e * colW + colW / 2;
-      A.text(ctx, String(e + 1), cxp, y + 38, 10, e + 1 === G.end ? '#ffd24d' : '#7d94b8', { align: 'center' });
+      const cxp = x + 36 + e * colW + colW / 2;
+      A.text(ctx, String(e + 1), cxp, y + 32, 9.5, e + 1 === G.end ? '#ffd24d' : '#7d94b8', { align: 'center' });
       const row = G.endScores[e];
-      for (const [team, ry, col] of [['ember', y + 58, '#ffb03a'], ['frost', y + 80, '#9fdcff']]) {
-        A.text(ctx, row ? String(row[team]) : '·', cxp, ry, 14,
+      for (const [team, ry, col] of [['ember', y + 48, '#ffb03a'], ['frost', y + 64, '#9fdcff']]) {
+        A.text(ctx, row ? String(row[team]) : '·', cxp, ry, 12.5,
           row && row[team] > 0 ? col : '#5d7194', { align: 'center' });
       }
       if (e + 1 === G.end) {
         ctx.save(); ctx.strokeStyle = 'rgba(255,210,77,0.55)'; ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.roundRect(x + 44 + e * colW + 1, y + 26, colW - 2, 62, 5); ctx.stroke(); ctx.restore();
+        ctx.beginPath(); ctx.roundRect(x + 36 + e * colW + 1, y + 22, colW - 2, 48, 5); ctx.stroke(); ctx.restore();
       }
     }
-    A.text(ctx, 'EMB', x + 10, y + 58, 10, '#ffb03a');
-    A.text(ctx, 'FRO', x + 10, y + 80, 10, '#9fdcff');
-    A.text(ctx, `TOTAL  ${G.score.ember} — ${G.score.frost}`, x + 12, y + 106, 12.5, '#fff6da');
+    A.text(ctx, 'EMB', x + 8, y + 48, 9.5, '#ffb03a');
+    A.text(ctx, 'FRO', x + 8, y + 64, 9.5, '#9fdcff');
+    A.text(ctx, `TOTAL  ${G.score.ember} — ${G.score.frost}`, x + 10, y + 82, 11.5, '#fff6da');
     const sc = PH.scoreEnd(G.stones);
-    A.text(ctx, sc.team ? `SHOT: ${D.TEAMS[sc.team].name} ×${sc.points}` : 'SHOT: OPEN',
-      x + w - 12, y + 106, 10.5, sc.team === 'ember' ? '#ffb03a' : '#9fdcff', { align: 'right' });
+    A.text(ctx, sc.team ? `SHOT ${sc.team === 'ember' ? 'EMB' : 'FRO'} ×${sc.points}` : 'SHOT OPEN',
+      x + w - 10, y + 82, 9.5, sc.team === 'ember' ? '#ffb03a' : '#9fdcff', { align: 'right' });
   }
 
   function drawBottomStrip() {

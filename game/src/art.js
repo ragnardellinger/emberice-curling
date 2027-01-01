@@ -25,8 +25,8 @@ const EmberArt = (() => {
   }
   function stoneR(x) { return Math.max(16, 58 - 0.46 * x); }
   const TEE = proj(S.teeX, 0);
-  const RING_RX = [158, 108, 60, 35];
-  const RING_RY = [88, 60, 34, 20];
+  const RING_RX = [160, 120, 78, 44];
+  const RING_RY = [90, 68, 44, 26];
 
   function ellipsePath(ctx, cx, cy, rx, ry) {
     ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
@@ -75,8 +75,8 @@ const EmberArt = (() => {
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
     const curtains = [
-      { base: 118, amp: 26, depth: 86, col: rink.aurora, col2: rink.aurora2, a: 0.50, sp: 0.55, ph: 0 },
-      { base: 88, amp: 20, depth: 64, col: [90, 240, 255], col2: rink.aurora, a: 0.38, sp: -0.38, ph: 2.1 },
+      { base: 118, amp: 26, depth: 86, col: rink.aurora, col2: rink.aurora2, a: 0.62, sp: 0.55, ph: 0 },
+      { base: 88, amp: 20, depth: 64, col: [90, 240, 255], col2: rink.aurora, a: 0.46, sp: -0.38, ph: 2.1 },
       { base: 148, amp: 30, depth: 52, col: rink.aurora2, col2: [255, 110, 220], a: 0.26, sp: 0.3, ph: 4.2 },
     ];
     for (const c of curtains) {
@@ -194,6 +194,8 @@ const EmberArt = (() => {
       }
       // big near pines framing both edges (foreground depth)
       pine(ctx, 1252, 300, 150, shade(rink.trees, 0.7), rink.ember, r);
+      pine(ctx, 16, 330, 128, shade(rink.trees, 0.62), rink.ember, r);
+      pine(ctx, 58, 308, 92, rink.trees, rink.ember, r);
       pine(ctx, 1206, 282, 108, rink.trees, rink.ember, r);
     });
   }
@@ -227,7 +229,7 @@ const EmberArt = (() => {
       }
       // the sheet itself: pale pebbled lane, brush direction along play
       p.fillShape(ctx, c => lanePath(c, 1.3),
-        { bbox: [0, 96, 1080, 384], base: rink.lane, light: mix(rink.lane, [255,255,255], 0.3),
+        { bbox: [0, 96, 1080, 384], base: mix(rink.lane, rink.iceMid, 0.34), light: mix(rink.lane, [255,255,255], 0.22),
           dark: mix(rink.lane, rink.iceDark, 0.55), angle: -0.17, spacing: 8,
           strokeLen: 120, alpha: 0.5, edge: shade(rink.iceDark, 0.8), edgeWidth: 3, rng: r });
       // pebble speckle inside the lane
@@ -248,6 +250,34 @@ const EmberArt = (() => {
         [66, 2, 320, [255, 150, 60], 0.10], [52, -5, 260, [90, 180, 255], 0.12]]) {
         const sp = proj(wx, wy);
         p.glow(ctx, sp.x, sp.y, wr, col, a);
+      }
+      // v3 ice strata: broad diagonal bands of deep teal / violet shadow
+      // and pressure ridges, so the sheet has depth instead of pale fill
+      for (let i = 0; i < 9; i++) {
+        const bx = -4 + i * 12.5;
+        const p0 = proj(bx, -9.6), p1 = proj(bx + 6.5, 9.6);
+        ctx.save();
+        ctx.strokeStyle = css(i % 2 ? [38, 92, 140] : [86, 70, 150], 0.16);
+        ctx.lineWidth = 34 + (i % 3) * 16; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+        ctx.restore();
+      }
+      for (let i = 0; i < 26; i++) { // pressure ridges: jagged lit seams
+        const s = proj(2 + r() * 96, (r() * 2 - 1) * 8.8);
+        crack(ctx, s.x, s.y, -0.15 + (r() - 0.5) * 0.5, 46 + r() * 110,
+          [225, 244, 255], 0.5, r);
+        crack(ctx, s.x, s.y + 3, -0.15 + (r() - 0.5) * 0.5, 40 + r() * 90,
+          shade(rink.iceDark, 0.75), 0.45, r);
+      }
+      for (let i = 0; i < 60; i++) { // scattered ice shards catching light
+        const s = proj(r() * 100, (r() * 2 - 1) * 9);
+        const sr = 3 + r() * 9;
+        ctx.save(); ctx.globalAlpha = 0.35 + r() * 0.4;
+        ctx.fillStyle = r() < 0.5 ? '#eaf6ff' : css(rink.iceDark);
+        ctx.beginPath();
+        ctx.moveTo(s.x - sr, s.y + sr * 0.3); ctx.lineTo(s.x, s.y - sr * 0.55);
+        ctx.lineTo(s.x + sr, s.y + sr * 0.25); ctx.closePath(); ctx.fill();
+        ctx.restore();
       }
       // aurora reflection: broken vertical ribbons shimmering on the ice
       ctx.save(); ctx.globalCompositeOperation = 'screen';
@@ -300,7 +330,7 @@ const EmberArt = (() => {
           width: 7 + r() * 13, color: shade(rink.iceDark, 0.8), alpha: 0.10 + r() * 0.1, bristles: 1, rng: r });
       }
       // house rings, painted under cracked ice, ember at the heart
-      const ringCols = [rink.ringA, rink.ringB, rink.ringC];
+      const ringCols = [mix(rink.ringA, [96, 44, 52], 0.3), mix(rink.ringB, [255,255,255], 0.35), rink.ringC];
       for (let i = 0; i < 3; i++) {
         p.fillShape(ctx, c => ellipsePath(c, TEE.x, TEE.y, RING_RX[i], RING_RY[i]),
           { bbox: [TEE.x - RING_RX[i], TEE.y - RING_RY[i], RING_RX[i] * 2, RING_RY[i] * 2],
@@ -332,8 +362,31 @@ const EmberArt = (() => {
       houseShade.addColorStop(1, 'rgba(10,20,50,0.30)');
       ctx.save(); ctx.fillStyle = houseShade;
       ctx.beginPath(); ctx.ellipse(TEE.x, TEE.y, RING_RX[0], RING_RY[0], 0, 0, 7); ctx.fill(); ctx.restore();
+      // v3 house depth: worn paint chips over the rings, dark crust
+      // plates floating on the glow, strata shading inside each band
+      ctx.save(); ellipsePath(ctx, TEE.x, TEE.y, RING_RX[0], RING_RY[0]); ctx.clip();
+      for (let i = 0; i < 240; i++) {
+        const x = TEE.x - RING_RX[0] + r() * RING_RX[0] * 2;
+        const y = TEE.y - RING_RY[0] + r() * RING_RY[0] * 2;
+        ctx.globalAlpha = 0.12 + r() * 0.3;
+        ctx.fillStyle = r() < 0.6 ? '#eaf6ff' : '#1c3050';
+        ctx.beginPath(); ctx.ellipse(x, y, 2 + r() * 7, 1 + r() * 3, -0.15, 0, 7); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      for (let i = 0; i < 3; i++) { // inner shadow lip of each band
+        ctx.strokeStyle = 'rgba(8,16,36,0.4)'; ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.ellipse(TEE.x, TEE.y + 3, RING_RX[i] - 4, RING_RY[i] - 3, 0, 0.15, Math.PI - 0.15);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,246,220,0.35)'; ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(TEE.x, TEE.y - 2, RING_RX[i] - 3, RING_RY[i] - 2, 0, Math.PI + 0.2, Math.PI * 2 - 0.2);
+        ctx.stroke();
+      }
+      ctx.restore();
       // ember core: cracked-open heart of the house
-      p.glow(ctx, TEE.x, TEE.y, 150, rink.ember, 0.5);
+      p.glow(ctx, TEE.x, TEE.y, 210, rink.ember, 0.62);
+      p.glow(ctx, TEE.x, TEE.y + 16, 260, [255, 90, 20], 0.3);
       const core = ctx.createRadialGradient(TEE.x, TEE.y, 2, TEE.x, TEE.y, RING_RX[3] * 1.5);
       core.addColorStop(0, '#fff3c4'); core.addColorStop(0.35, css([255, 170, 40]));
       core.addColorStop(0.75, css(rink.ember)); core.addColorStop(1, css(shade(rink.ember, 0.45), 0));
@@ -728,42 +781,80 @@ const EmberArt = (() => {
   // wide soft heat, bright core, white-hot centre where freshest.
   function drawMeltTrail(ctx, cells, rink, t) {
     if (cells.length < 2) return;
-    ctx.save();
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    // pass 1: saturated molten underlay (normal composite so it stays
-    // orange on pale ice instead of washing out to white)
-    for (const [wMul, col, aMul, comp] of [
-      [1.28, [70, 26, 10], 0.42, 'source-over'],
-      [0.95, [214, 74, 8], 0.55, 'source-over'],
-      [0.62, [255, 110, 16], 0.62, 'source-over'],
-      [0.34, [255, 176, 48], 0.8, 'screen'],
-      [0.16, [255, 242, 204], 0.9, 'screen'],
-    ]) {
+    // v3: a cracked glowing river, not an orange hose. Irregular width,
+    // dark wet stain + jagged crust shards on both banks, branching lava
+    // cracks, broken white-hot core segments, steam + sparks above it.
+    const pts = cells.map((c, i) => {
+      const p = proj(c.x, c.y);
+      const wob = 0.58 + 0.55 * Math.abs(Math.sin(i * 0.55)) + 0.22 * Math.sin(i * 1.7 + t * 2);
+      return { x: p.x, y: p.y + stoneR(c.x) * 0.16, r: stoneR(c.x), heat: c.heat, wob, i };
+    });
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const ribbon = (wMul, col, aMul, comp, broken) => {
       ctx.globalCompositeOperation = comp;
-      for (let i = 1; i < cells.length; i++) {
-        const a = cells[i - 1], b = cells[i];
-        if (Math.hypot(b.x - a.x, b.y - a.y) > 3.2) continue;
-        const pa = proj(a.x, a.y), pb = proj(b.x, b.y);
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        if (Math.hypot(cells[i].x - cells[i-1].x, cells[i].y - cells[i-1].y) > 3.2) continue;
         const heat = Math.min(a.heat, b.heat);
         if (heat < 0.03) continue;
-        const flicker = 0.9 + 0.1 * Math.sin(t * 9 + i * 0.7);
+        if (broken && (i % 7 === 3 || i % 11 === 6)) continue; // gaps in the core
+        const flicker = 0.88 + 0.12 * Math.sin(t * 9 + i * 0.7);
         ctx.strokeStyle = css(col, aMul * heat * flicker);
-        ctx.lineWidth = Math.max(2, stoneR(b.x) * 0.64 * wMul) * (0.45 + heat * 0.65);
-        ctx.beginPath(); ctx.moveTo(pa.x, pa.y + stoneR(a.x) * 0.16);
-        ctx.lineTo(pb.x, pb.y + stoneR(b.x) * 0.16); ctx.stroke();
+        ctx.lineWidth = Math.max(2, b.r * 0.44 * wMul * b.wob) * (0.4 + heat * 0.7);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+    };
+    ribbon(2.5, [16, 34, 58], 0.34, 'source-over');   // dark wet-ice stain
+    ribbon(1.5, [52, 20, 8], 0.55, 'source-over');    // scorched crust edge
+    ribbon(1.05, [196, 62, 6], 0.62, 'source-over');  // deep lava
+    ribbon(0.68, [255, 104, 14], 0.66, 'source-over');
+    ribbon(0.38, [255, 176, 48], 0.85, 'screen');
+    ribbon(0.17, [255, 244, 210], 0.95, 'screen', true); // broken white-hot core
+    // jagged crust shards + branching cracks off both banks
+    ctx.globalCompositeOperation = 'source-over';
+    for (let i = 2; i < pts.length; i += 2) {
+      const b = pts[i]; if (b.heat < 0.15) continue;
+      const rr = P.newRng(7000 + i * 13);
+      for (const sgn of [-1, 1]) {
+        const ex = b.x + (rr() - 0.5) * 8, ey = b.y + sgn * b.r * 0.30 * b.wob;
+        const sr = 4 + rr() * b.r * 0.22;
+        ctx.save(); ctx.globalAlpha = 0.55 * b.heat;
+        ctx.fillStyle = rr() < 0.5 ? '#2a1408' : '#eaf6ff';
+        ctx.beginPath();
+        ctx.moveTo(ex - sr, ey + sr * 0.3); ctx.lineTo(ex, ey - sr * 0.6);
+        ctx.lineTo(ex + sr, ey + sr * 0.25); ctx.closePath(); ctx.fill();
+        ctx.restore();
+        if (i % 4 === 0) crack(ctx, ex, ey, sgn > 0 ? 1.1 : -1.1, 22 + rr() * 40,
+          [255, 140, 40], 0.55 * b.heat, rr);
       }
     }
-    // bubbling liquid: bright beads travelling the core, steam-kissed
+    // bubbling beads, steam puffs and sparks rising off the river
     ctx.globalCompositeOperation = 'screen';
-    for (let i = 2; i < cells.length; i += 3) {
-      const c = cells[i];
-      if (c.heat < 0.25) continue;
-      const pp = proj(c.x, c.y);
+    for (let i = 2; i < pts.length; i += 3) {
+      const b = pts[i]; if (b.heat < 0.25) continue;
       const bub = 0.5 + 0.5 * Math.sin(t * 7 + i * 1.35);
-      const br2 = (2 + bub * 3.4) * (stoneR(c.x) / 44);
       ctx.globalAlpha = 0.35 + bub * 0.5;
       ctx.fillStyle = bub > 0.72 ? '#fff6da' : '#ffb03a';
-      ctx.beginPath(); ctx.arc(pp.x + Math.sin(i * 2.7) * 5, pp.y + stoneR(c.x) * 0.16, br2, 0, 7); ctx.fill();
+      ctx.beginPath();
+      ctx.arc(b.x + Math.sin(i * 2.7) * 6, b.y, (2 + bub * 3.6) * (b.r / 44), 0, 7);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    for (let i = 3; i < pts.length; i += 5) {
+      const b = pts[i]; if (b.heat < 0.3) continue;
+      const u = ((t * 0.5 + i * 0.137) % 1);
+      ctx.save(); ctx.globalAlpha = 0.26 * (1 - u) * b.heat;
+      ctx.fillStyle = '#eef7ff';
+      ctx.beginPath();
+      ctx.arc(b.x + Math.sin(i * 3.1 + t) * 7 - u * 14, b.y - 6 - u * 34,
+        5 + u * 13, 0, 7);
+      ctx.fill(); ctx.restore();
+      const sa = t * 6 + i * 2.3;
+      ctx.save(); ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.75 * b.heat; ctx.fillStyle = '#ffe9b0';
+      ctx.beginPath();
+      ctx.arc(b.x + Math.cos(sa) * 9, b.y - 4 - Math.abs(Math.sin(sa)) * 16, 1.9, 0, 7);
+      ctx.fill(); ctx.restore();
     }
     ctx.globalAlpha = 1;
     ctx.restore();
@@ -884,10 +975,10 @@ const EmberArt = (() => {
     ctx.save();
     ctx.beginPath(); ctx.roundRect(x, y, w, h, opts.radius ?? 9);
     const g = ctx.createLinearGradient(x, y, x, y + h);
-    g.addColorStop(0, opts.top || 'rgba(14,20,38,0.76)');
-    g.addColorStop(1, opts.bottom || 'rgba(8,12,26,0.80)');
+    g.addColorStop(0, opts.top || 'rgba(14,20,38,0.42)');
+    g.addColorStop(1, opts.bottom || 'rgba(8,12,26,0.5)');
     ctx.fillStyle = g; ctx.fill();
-    ctx.strokeStyle = opts.border || 'rgba(255,190,110,0.4)';
+    ctx.strokeStyle = opts.border || 'rgba(255,190,110,0.28)';
     ctx.lineWidth = 1.4; ctx.stroke();
     ctx.restore();
   }
